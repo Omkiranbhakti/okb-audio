@@ -3,9 +3,16 @@
 import sys, json, os, subprocess, gdown
 mode = sys.argv[1]
 if mode == "list":
-    url = open("jobs/list.txt").read().split()[0]
-    files = gdown.download_folder(url, skip_download=True, quiet=True, remaining_ok=True) or []
-    out = [{"id": f.id, "path": f.path} for f in files]
+    import re, html, urllib.request
+    fid = re.search(r"folders/([\w-]+)", open("jobs/list.txt").read()).group(1)
+    out = []
+    def walk(fid, prefix):
+        h = urllib.request.urlopen(urllib.request.Request(f"https://drive.google.com/embeddedfolderview?id={fid}", headers={"User-Agent": "Mozilla/5.0"})).read().decode("utf-8", "ignore")
+        for m in re.finditer(r'<div class="flip-entry" id="entry-([\w-]+)".*?<div class="flip-entry-title">(.*?)</div>', h, re.S):
+            i, name = m.group(1), html.unescape(m.group(2)).strip()
+            if f"/drive/folders/{i}" in h: walk(i, prefix + name + "/")
+            else: out.append({"id": i, "path": prefix + name})
+    walk(fid, "")
     json.dump(out, open("drive-list.json", "w"), ensure_ascii=False, indent=1)
     print(len(out), "files")
 else:
