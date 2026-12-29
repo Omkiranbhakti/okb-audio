@@ -1,7 +1,6 @@
 /**
  * OKB Reel Scheduler - ओमकिरण भक्ति
  * Sheet में जो तारीख़-समय और ☑ है, उसी हिसाब से reel भेजता है।
- * @OnlyCurrentDoc
  */
 const V = 'v26.0', G = 'https://graph.facebook.com/' + V + '/';
 const PAGE_ID = '106205261265959', IG_NAME = 'omkiranbhakti';
@@ -11,20 +10,17 @@ const C = {key: 1, name: 2, time: 3, ig: 4, fb: 5, cap: 6, igSt: 7, igLink: 8, f
 const S = {making: 'तैयार हो रही है', sending: 'भेज रहे हैं', done: 'पोस्ट हो गई ✓', missed: 'छूट गई (समय निकल गया)', err: 'रुकी: '};
 const LATE_HOURS = 6;
 
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu('ओमकिरण Reels')
-    .addItem('1. Token डालें', 'putToken')
-    .addItem('2. जाँच करें (कुछ post नहीं होगा)', 'check')
-    .addItem('3. चुनी हुई एक row अभी Instagram पर भेजें', 'sendSelected')
-    .addSeparator()
-    .addItem('Timer चालू करें', 'timerOn').addItem('Timer बंद करें', 'timerOff')
-    .addSeparator().addItem('नई videos की सूची लाएँ', 'loadData').addToUi();
-}
+const SHEET_ID = '13JFgJixY-bBhP3pyoyvHy5Rjb64RyrXrpBde3YKXpH4';
+let _ss; function SS() { return _ss || (_ss = SpreadsheetApp.openById(SHEET_ID)); }
+
+/** पहली बार: सूची Sheet में भरता है। कुछ post नहीं होता। */
+function setup() { log('सूची में जोड़ी गईं: ' + loadData()); }
+
 function P() { return PropertiesService.getScriptProperties(); }
-function sheet() { return SpreadsheetApp.getActive().getSheetByName('Reels'); }
+function sheet() { return SS().getSheetByName('Reels'); }
 
 function loadData() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = SS();
   ss.setSpreadsheetTimeZone('Asia/Kolkata');
   const r = UrlFetchApp.fetch(DATA_URL + '?t=' + Date.now(), {muteHttpExceptions: true});
   if (r.getResponseCode() !== 200) throw new Error('सूची नहीं मिली: ' + r.getResponseCode());
@@ -51,16 +47,6 @@ function loadData() {
     sh.setRowHeights(at, add.length, 24);
   }
   return add.length;
-}
-
-function putToken() {
-  const ui = SpreadsheetApp.getUi();
-  const a = ui.prompt('Token', 'Meta से copy किया हुआ token यहाँ paste करके OK दबाएँ। यह Sheet में कहीं नहीं दिखेगा।', ui.ButtonSet.OK_CANCEL);
-  if (a.getSelectedButton() !== ui.Button.OK) return;
-  const t = a.getResponseText().replace(/\s+/g, '');
-  if (t.length < 50) { ui.alert('यह token पूरा नहीं लग रहा। दोबारा copy करें।'); return; }
-  P().setProperty('META_TOKEN', t); P().deleteProperty('IG_ID');
-  check();
 }
 
 function api(method, path, params) {
@@ -98,12 +84,12 @@ function check() {
   out.push('Timer: ' + (isOn() ? 'चालू' : 'बंद'));
   P().setProperty('LAST_CHECK', out.join(' | '));
   log(out.join(' | '));
-  try { SpreadsheetApp.getUi().alert(out.join('\n')); } catch (e) {}
+  console.log(out.join('\n'));
   return out.join('\n');
 }
 
 function log(m) {
-  const ss = SpreadsheetApp.getActive();
+  const ss = SS();
   const l = ss.getSheetByName('Log') || ss.insertSheet('Log');
   l.insertRowBefore(1); l.getRange(1, 1, 1, 2).setValues([[Utilities.formatDate(new Date(), 'Asia/Kolkata', 'dd MMM HH:mm:ss'), m]]);
   if (l.getLastRow() > 300) l.deleteRows(301, l.getLastRow() - 300);
@@ -170,22 +156,24 @@ function step(sh, row, id, t) {
   }
 }
 
-function sendSelected() {
-  const ui = SpreadsheetApp.getUi(), sh = sheet(), row = sh.getActiveRange().getRow();
-  if (SpreadsheetApp.getActiveSheet().getName() !== 'Reels' || row < 2) { ui.alert('पहले "Reels" में एक row चुनें।'); return; }
-  const r = sh.getRange(row, 1, 1, 13).getValues()[0];
-  if (r[C.igSt - 1] === S.done) { ui.alert('यह पहले ही पोस्ट हो चुकी है।'); return; }
-  if (r[C.ig - 1] !== true) { ui.alert('इस row में Instagram ☑ नहीं है।'); return; }
-  if (ui.alert('अभी @' + IG_NAME + ' पर जाएगी:\n\n' + r[1], ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
-  const lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) { ui.alert('Timer चल रहा है, 2 मिनट बाद करें।'); return; }
+/** जाँच: सिर्फ़ A1 (सिंह राशिफल 2027) अभी भेजता है */
+function testA1() { sendNow('A1'); }
+function sendNow(key) {
+  const sh = sheet(), n = sh.getLastRow() - 1;
+  const k = sh.getRange(2, 1, n, 1).getDisplayValues().findIndex(x => x[0] === key);
+  if (k < 0) throw new Error('row नहीं मिली');
+  const row = k + 2, r = sh.getRange(row, 1, 1, 13).getValues()[0];
+  if (r[C.igSt - 1] === S.done) throw new Error('यह पहले ही पोस्ट हो चुकी है');
+  if (r[C.ig - 1] !== true) throw new Error('Instagram ☑ नहीं है');
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(5000)) throw new Error('Timer चल रहा है');
   let ok = false;
-  try { const id = igId(); for (let k = 0; k < 2 && !ok; k++) ok = step(sh, row, id, 0); } catch (e) { log(e.message); } finally { lock.releaseLock(); }
-  ui.alert(ok ? 'पोस्ट हो गई ✓' : 'अभी नहीं गई: ' + (sh.getRange(row, C.igSt).getValue() || 'Log देखें'));
+  try { const id = igId(); for (let i = 0; i < 2 && !ok; i++) ok = step(sh, row, id, 0); } finally { lock.releaseLock(); }
+  console.log(ok ? 'पोस्ट हो गई ✓' : 'अभी नहीं गई: ' + sh.getRange(row, C.igSt).getValue());
 }
 
 function mailOnce(m) {
   const k = 'MAIL_' + Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyyMMddHH');
   if (P().getProperty('LAST_MAIL') === k) return;
   P().setProperty('LAST_MAIL', k);
-  try { MailApp.sendEmail(MAIL, 'OKB Reel Scheduler में दिक्कत', m + '\n\n' + SpreadsheetApp.getActive().getUrl()); } catch (e) {}
+  try { MailApp.sendEmail(MAIL, 'OKB Reel Scheduler में दिक्कत', m + '\n\n' + SS().getUrl()); } catch (e) {}
 }
